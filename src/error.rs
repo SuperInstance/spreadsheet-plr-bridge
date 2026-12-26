@@ -8,10 +8,7 @@ pub enum BridgeError {
     /// Formula evaluation failed
     FormulaError(String),
     /// Voice-leading budget exceeded
-    BudgetExceeded {
-        requested: u8,
-        remaining: u8,
-    },
+    BudgetExceeded { requested: u8, remaining: u8 },
     /// Invalid cell reference
     InvalidCellRef(String),
     /// Invalid chord specification
@@ -25,9 +22,15 @@ impl std::fmt::Display for BridgeError {
         match self {
             BridgeError::NoFormula(cell) => write!(f, "No formula set for cell '{}'", cell),
             BridgeError::FormulaError(msg) => write!(f, "Formula error: {}", msg),
-            BridgeError::BudgetExceeded { requested, remaining } => {
-                write!(f, "Voice-leading budget exceeded: requested {} semitones, {} remaining",
-                    requested, remaining)
+            BridgeError::BudgetExceeded {
+                requested,
+                remaining,
+            } => {
+                write!(
+                    f,
+                    "Voice-leading budget exceeded: requested {} semitones, {} remaining",
+                    requested, remaining
+                )
             }
             BridgeError::InvalidCellRef(s) => write!(f, "Invalid cell reference: '{}'", s),
             BridgeError::InvalidChord(s) => write!(f, "Invalid chord: '{}'", s),
@@ -52,7 +55,10 @@ mod tests {
 
     #[test]
     fn display_budget_exceeded() {
-        let err = BridgeError::BudgetExceeded { requested: 10, remaining: 3 };
+        let err = BridgeError::BudgetExceeded {
+            requested: 10,
+            remaining: 3,
+        };
         let msg = err.to_string();
         assert!(msg.contains("10"));
         assert!(msg.contains("3"));

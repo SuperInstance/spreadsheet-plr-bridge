@@ -45,21 +45,41 @@ impl ChordCell {
         // Try each pitch class as root
         for &candidate in &pcs {
             if sorted_triple(candidate, candidate + 4, candidate + 7) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Major, pcs };
+                return ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Major,
+                    pcs,
+                };
             }
             if sorted_triple(candidate, candidate + 3, candidate + 7) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Minor, pcs };
+                return ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Minor,
+                    pcs,
+                };
             }
             if sorted_triple(candidate, candidate + 3, candidate + 6) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Diminished, pcs };
+                return ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Diminished,
+                    pcs,
+                };
             }
             if sorted_triple(candidate, candidate + 4, candidate + 8) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Augmented, pcs };
+                return ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Augmented,
+                    pcs,
+                };
             }
         }
 
         // Fallback: assume major with lowest pc as root
-        ChordCell { root: pcs[0], quality: ChordQuality::Major, pcs }
+        ChordCell {
+            root: pcs[0],
+            quality: ChordQuality::Major,
+            pcs,
+        }
     }
 
     /// Create a major triad from root pitch class.
@@ -122,8 +142,12 @@ impl ChordCell {
         let b = other.pcs;
 
         let perms: [[usize; 3]; 6] = [
-            [0, 1, 2], [0, 2, 1], [1, 0, 2],
-            [1, 2, 0], [2, 0, 1], [2, 1, 0],
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
         ];
 
         let mut min_dist = u8::MAX;
@@ -143,16 +167,28 @@ impl ChordCell {
     fn apply_plr(&self, op: Operation) -> Self {
         match (self.quality, op) {
             // P: flip quality, keep root
-            (ChordQuality::Major, Operation::P) => Self::from_root_quality(self.root, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::P) => Self::from_root_quality(self.root, ChordQuality::Major),
+            (ChordQuality::Major, Operation::P) => {
+                Self::from_root_quality(self.root, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::P) => {
+                Self::from_root_quality(self.root, ChordQuality::Major)
+            }
 
             // L: major(root) → minor(root+4), minor(root) → major(root+3)
-            (ChordQuality::Major, Operation::L) => Self::from_root_quality(self.root + 4, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::L) => Self::from_root_quality(self.root + 3, ChordQuality::Major),
+            (ChordQuality::Major, Operation::L) => {
+                Self::from_root_quality(self.root + 4, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::L) => {
+                Self::from_root_quality(self.root + 3, ChordQuality::Major)
+            }
 
             // R: major(root) → minor(root+9), minor(root) → major(root+8)
-            (ChordQuality::Major, Operation::R) => Self::from_root_quality(self.root + 9, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::R) => Self::from_root_quality(self.root + 8, ChordQuality::Major),
+            (ChordQuality::Major, Operation::R) => {
+                Self::from_root_quality(self.root + 9, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::R) => {
+                Self::from_root_quality(self.root + 8, ChordQuality::Major)
+            }
 
             _ => self.clone(),
         }
@@ -177,7 +213,9 @@ fn sorted_triple(a: u8, b: u8, c: u8) -> [u8; 3] {
 
 impl std::fmt::Display for ChordCell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let note_names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        let note_names = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
         let quality_str = match self.quality {
             ChordQuality::Major => "",
             ChordQuality::Minor => "m",

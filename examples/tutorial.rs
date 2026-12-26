@@ -33,8 +33,10 @@ fn main() {
     let results = bridge.evaluate_all();
     for result in &results {
         match result {
-            Ok(eval) => println!("  {} → {:?} (conservation: {:?})", 
-                eval.cell_ref, eval.result, eval.conservation),
+            Ok(eval) => println!(
+                "  {} → {:?} (conservation: {:?})",
+                eval.cell_ref, eval.result, eval.conservation
+            ),
             Err(e) => println!("  Error: {}", e),
         }
     }

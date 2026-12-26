@@ -93,9 +93,23 @@ fn parse_chord_literal(s: &str) -> Option<ChordCell> {
     use crate::chord_cell::ChordQuality;
 
     let note_map: &[(&str, u8)] = &[
-        ("C#", 1), ("Db", 1), ("D#", 3), ("Eb", 3), ("F#", 6), ("Gb", 6),
-        ("G#", 8), ("Ab", 8), ("A#", 10), ("Bb", 10),
-        ("C", 0), ("D", 2), ("E", 4), ("F", 5), ("G", 7), ("A", 9), ("B", 11),
+        ("C#", 1),
+        ("Db", 1),
+        ("D#", 3),
+        ("Eb", 3),
+        ("F#", 6),
+        ("Gb", 6),
+        ("G#", 8),
+        ("Ab", 8),
+        ("A#", 10),
+        ("Bb", 10),
+        ("C", 0),
+        ("D", 2),
+        ("E", 4),
+        ("F", 5),
+        ("G", 7),
+        ("A", 9),
+        ("B", 11),
     ];
 
     // Find longest matching note name
@@ -128,13 +142,33 @@ fn tokenize(input: &str) -> Result<Vec<FormulaToken>, String> {
 
     while let Some(&c) = chars.peek() {
         match c {
-            ' ' | '\t' => { chars.next(); }
-            '(' => { tokens.push(FormulaToken::LParen); chars.next(); }
-            ')' => { tokens.push(FormulaToken::RParen); chars.next(); }
-            '∘' | '.' => { tokens.push(FormulaToken::Compose); chars.next(); }
-            'P' => { tokens.push(FormulaToken::Op(Operation::P)); chars.next(); }
-            'L' => { tokens.push(FormulaToken::Op(Operation::L)); chars.next(); }
-            'R' => { tokens.push(FormulaToken::Op(Operation::R)); chars.next(); }
+            ' ' | '\t' => {
+                chars.next();
+            }
+            '(' => {
+                tokens.push(FormulaToken::LParen);
+                chars.next();
+            }
+            ')' => {
+                tokens.push(FormulaToken::RParen);
+                chars.next();
+            }
+            '∘' | '.' => {
+                tokens.push(FormulaToken::Compose);
+                chars.next();
+            }
+            'P' => {
+                tokens.push(FormulaToken::Op(Operation::P));
+                chars.next();
+            }
+            'L' => {
+                tokens.push(FormulaToken::Op(Operation::L));
+                chars.next();
+            }
+            'R' => {
+                tokens.push(FormulaToken::Op(Operation::R));
+                chars.next();
+            }
             _ if c.is_ascii_alphabetic() || c == '#' => {
                 let mut ident = String::new();
                 while let Some(&next) = chars.peek() {
@@ -170,8 +204,13 @@ fn parse_tokens(tokens: &[FormulaToken]) -> Result<Formula, String> {
     // Collect leading operations (skipping compose separators between them)
     while pos < tokens.len() {
         match &tokens[pos] {
-            FormulaToken::Op(op) => { operations.push(*op); pos += 1; }
-            FormulaToken::Compose => { pos += 1; } // skip compose between ops
+            FormulaToken::Op(op) => {
+                operations.push(*op);
+                pos += 1;
+            }
+            FormulaToken::Compose => {
+                pos += 1;
+            } // skip compose between ops
             _ => break,
         }
     }
@@ -207,9 +246,16 @@ fn parse_tokens(tokens: &[FormulaToken]) -> Result<Formula, String> {
     // After source, collect more ops with optional compose separators
     while pos < tokens.len() {
         match &tokens[pos] {
-            FormulaToken::Compose => { pos += 1; }
-            FormulaToken::Op(op) => { operations.push(*op); pos += 1; }
-            _ => { pos += 1; }
+            FormulaToken::Compose => {
+                pos += 1;
+            }
+            FormulaToken::Op(op) => {
+                operations.push(*op);
+                pos += 1;
+            }
+            _ => {
+                pos += 1;
+            }
         }
     }
 
@@ -249,7 +295,10 @@ mod tests {
     #[test]
     fn parse_rlp_on_chord() {
         let formula = Formula::parse("R∘L∘P(C)").unwrap();
-        assert_eq!(formula.operations, vec![Operation::R, Operation::L, Operation::P]);
+        assert_eq!(
+            formula.operations,
+            vec![Operation::R, Operation::L, Operation::P]
+        );
     }
 
     #[test]
@@ -282,9 +331,15 @@ mod tests {
             source: FormulaSource::Cell("A1".into()),
             operations: vec![Operation::L],
         };
-        let result = formula.evaluate(|ref_str| {
-            if ref_str == "A1" { Some(ChordCell::major(0, 4, 7)) } else { None }
-        }).unwrap();
+        let result = formula
+            .evaluate(|ref_str| {
+                if ref_str == "A1" {
+                    Some(ChordCell::major(0, 4, 7))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         // L(C+) = e-
         assert_eq!(result.chord.quality(), ChordQuality::Minor);
         assert_eq!(result.chord.root(), 4);

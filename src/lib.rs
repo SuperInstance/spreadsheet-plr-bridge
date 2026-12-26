@@ -35,16 +35,16 @@
 //! // C major → C minor → E♭ major → G minor
 //! ```
 
-mod chord_cell;
-mod formula;
-mod operation;
 mod bridge;
+mod chord_cell;
 mod conservation;
 mod error;
+mod formula;
+mod operation;
 
+pub use bridge::{CellRef, SpreadsheetBridge};
 pub use chord_cell::{ChordCell, ChordQuality};
-pub use formula::{Formula, FormulaToken, FormulaResult};
-pub use operation::{Operation, compose_operations};
-pub use bridge::{SpreadsheetBridge, CellRef};
-pub use conservation::{VoiceLeadingBudget, ConservationStatus};
+pub use conservation::{ConservationStatus, VoiceLeadingBudget};
 pub use error::BridgeError;
+pub use formula::{Formula, FormulaResult, FormulaToken};
+pub use operation::{compose_operations, Operation};

@@ -1,9 +1,9 @@
 //! Spreadsheet bridge — maps cell references to chord cells and evaluates formulas.
 
 use crate::chord_cell::ChordCell;
-use crate::formula::{Formula, FormulaResult};
-use crate::conservation::{VoiceLeadingBudget, ConservationStatus};
+use crate::conservation::{ConservationStatus, VoiceLeadingBudget};
 use crate::error::BridgeError;
+use crate::formula::{Formula, FormulaResult};
 use std::collections::HashMap;
 
 /// A cell reference in spreadsheet notation (e.g., "A1", "B3").
@@ -15,7 +15,10 @@ pub struct CellRef {
 
 impl CellRef {
     pub fn new(column: &str, row: usize) -> Self {
-        CellRef { column: column.to_uppercase(), row }
+        CellRef {
+            column: column.to_uppercase(),
+            row,
+        }
     }
 
     /// Parse from string like "A1", "B12", "AA3".
@@ -26,7 +29,9 @@ impl CellRef {
 
         for c in s.chars() {
             if c.is_ascii_alphabetic() {
-                if !row_str.is_empty() { return None; } // letters after digits
+                if !row_str.is_empty() {
+                    return None;
+                } // letters after digits
                 col.push(c.to_ascii_uppercase());
             } else if c.is_ascii_digit() {
                 row_str.push(c);
@@ -35,9 +40,13 @@ impl CellRef {
             }
         }
 
-        if col.is_empty() || row_str.is_empty() { return None; }
+        if col.is_empty() || row_str.is_empty() {
+            return None;
+        }
         let row: usize = row_str.parse().ok()?;
-        if row == 0 { return None; }
+        if row == 0 {
+            return None;
+        }
 
         Some(CellRef { column: col, row })
     }
@@ -95,13 +104,15 @@ impl SpreadsheetBridge {
     ///
     /// Returns the result with voice-leading distance and conservation status.
     pub fn evaluate_cell(&mut self, ref_str: &str) -> Result<EvalResult, BridgeError> {
-        let formula = self.formulas.get(ref_str)
+        let formula = self
+            .formulas
+            .get(ref_str)
             .ok_or_else(|| BridgeError::NoFormula(ref_str.to_string()))?
             .clone();
 
-        let result = formula.evaluate(|cell_ref| {
-            self.cells.get(cell_ref).cloned()
-        }).map_err(BridgeError::FormulaError)?;
+        let result = formula
+            .evaluate(|cell_ref| self.cells.get(cell_ref).cloned())
+            .map_err(BridgeError::FormulaError)?;
 
         // Check conservation
         let source_chord = match &formula.source {
@@ -113,7 +124,9 @@ impl SpreadsheetBridge {
             let distance = source.voice_leading_distance(&result.chord);
             self.budget.check_and_spend(distance)?
         } else {
-            ConservationStatus::WithinBudget { remaining: self.budget.remaining() }
+            ConservationStatus::WithinBudget {
+                remaining: self.budget.remaining(),
+            }
         };
 
         // Store result
@@ -129,9 +142,10 @@ impl SpreadsheetBridge {
     /// Evaluate all cells with formulas (in dependency order).
     pub fn evaluate_all(&mut self) -> Vec<Result<EvalResult, BridgeError>> {
         let cells_with_formulas: Vec<String> = self.formulas.keys().cloned().collect();
-        cells_with_formulas.iter().map(|ref_str| {
-            self.evaluate_cell(ref_str)
-        }).collect()
+        cells_with_formulas
+            .iter()
+            .map(|ref_str| self.evaluate_cell(ref_str))
+            .collect()
     }
 
     /// List all cells and their current values.
@@ -204,7 +218,10 @@ mod tests {
         bridge.set_formula("B1", formula);
 
         let eval = bridge.evaluate_cell("B1").unwrap();
-        assert_eq!(eval.result.chord.quality(), crate::chord_cell::ChordQuality::Minor);
+        assert_eq!(
+            eval.result.chord.quality(),
+            crate::chord_cell::ChordQuality::Minor
+        );
         assert_eq!(eval.result.chord.root(), 0); // P keeps root
     }
 
