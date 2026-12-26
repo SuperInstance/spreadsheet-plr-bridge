@@ -1,6 +1,7 @@
 //! Formula language for spreadsheet cells — PLR operations on chord references.
 
-use crate::chord_cell::ChordCell;
+use crate::bridge::CellRef;
+use crate::chord_cell::{ChordCell, ChordQuality};
 use crate::operation::Operation;
 
 /// A token in the formula language.
@@ -44,7 +45,7 @@ pub struct FormulaResult {
     /// The resulting chord
     pub chord: ChordCell,
     /// Total voice-leading distance from source to result
-    pub total_distance: u8,
+    pub total_distance: u32,
     /// Operations applied (for audit trail)
     pub operations_applied: Vec<Operation>,
 }
@@ -69,14 +70,24 @@ impl Formula {
             FormulaSource::Literal(chord) => chord.clone(),
         };
 
+        let plr = matches!(
+            source_chord.quality(),
+            ChordQuality::Major | ChordQuality::Minor
+        );
+        if !plr && !self.operations.is_empty() {
+            return Err(format!(
+                "P, L and R apply to major and minor chords, not {source_chord}"
+            ));
+        }
         let mut current = source_chord.clone();
-        let mut total_distance = 0u8;
+        let mut total_distance = 0u32;
         let mut applied = Vec::new();
 
         for &op in &self.operations {
             let prev = current.clone();
             current = prev.apply(op);
-            total_distance += prev.voice_leading_distance(&current);
+            total_distance =
+                total_distance.saturating_add(prev.voice_leading_distance(&current).into());
             applied.push(op);
         }
 
@@ -135,144 +146,107 @@ fn parse_chord_literal(s: &str) -> Option<ChordCell> {
     }
 }
 
-/// Tokenize a formula string.
-fn tokenize(input: &str) -> Result<Vec<FormulaToken>, String> {
-    let mut tokens = Vec::new();
-    let mut chars = input.chars().peekable();
+/// The longest formula, in bytes.
+const MAX_LEN: usize = 10_000;
 
-    while let Some(&c) = chars.peek() {
+fn op(c: char) -> Option<Operation> {
+    match c {
+        'P' => Some(Operation::P),
+        'L' => Some(Operation::L),
+        'R' => Some(Operation::R),
+        _ => None,
+    }
+}
+
+/// A word is a chord (`Ebm`), operations (`PLR`), operations written against
+/// a chord (`PCm`), or a cell (`R1`).
+fn word(w: &str, tokens: &mut Vec<FormulaToken>) -> Result<(), String> {
+    if let Some(cell) = CellRef::parse(w) {
+        tokens.push(FormulaToken::CellRef(cell.to_string()));
+        return Ok(());
+    }
+    let ops = w.chars().take_while(|&c| op(c).is_some()).count();
+    let (head, rest) = w.split_at(ops);
+    tokens.extend(head.chars().filter_map(op).map(FormulaToken::Op));
+    if rest.is_empty() {
+        return Ok(());
+    }
+    match parse_chord_literal(rest) {
+        Some(chord) => {
+            tokens.push(FormulaToken::ChordLiteral(rest.to_string(), chord));
+            Ok(())
+        }
+        None => Err(format!("Not a chord, cell or operation: '{w}'")),
+    }
+}
+
+fn tokenize(input: &str) -> Result<Vec<FormulaToken>, String> {
+    if input.len() > MAX_LEN {
+        return Err("Formula too long".into());
+    }
+    let mut tokens = Vec::new();
+    let mut pending = String::new();
+    for c in input.chars() {
+        if c.is_ascii_alphanumeric() || c == '#' {
+            pending.push(c);
+            continue;
+        }
+        if !pending.is_empty() {
+            word(&std::mem::take(&mut pending), &mut tokens)?;
+        }
         match c {
-            ' ' | '\t' => {
-                chars.next();
-            }
-            '(' => {
-                tokens.push(FormulaToken::LParen);
-                chars.next();
-            }
-            ')' => {
-                tokens.push(FormulaToken::RParen);
-                chars.next();
-            }
-            '∘' | '.' => {
-                tokens.push(FormulaToken::Compose);
-                chars.next();
-            }
-            'P' => {
-                tokens.push(FormulaToken::Op(Operation::P));
-                chars.next();
-            }
-            'L' => {
-                tokens.push(FormulaToken::Op(Operation::L));
-                chars.next();
-            }
-            'R' => {
-                tokens.push(FormulaToken::Op(Operation::R));
-                chars.next();
-            }
-            _ if c.is_ascii_alphabetic() || c == '#' => {
-                let mut ident = String::new();
-                while let Some(&next) = chars.peek() {
-                    if next.is_ascii_alphanumeric() || next == '#' || next == 'b' {
-                        ident.push(next);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                if let Some(chord) = parse_chord_literal(&ident) {
-                    tokens.push(FormulaToken::ChordLiteral(ident, chord));
-                } else {
-                    tokens.push(FormulaToken::CellRef(ident));
-                }
-            }
-            _ => return Err(format!("Unexpected character: '{}'", c)),
+            ' ' | '\t' => {}
+            '(' => tokens.push(FormulaToken::LParen),
+            ')' => tokens.push(FormulaToken::RParen),
+            '∘' | '.' => tokens.push(FormulaToken::Compose),
+            _ => return Err(format!("Unexpected character: '{c}'")),
         }
     }
-
+    if !pending.is_empty() {
+        word(&pending, &mut tokens)?;
+    }
     Ok(tokens)
 }
 
-/// Parse tokens: collect leading ops, then source.
+/// `ops [ "(" ] source [ ")" ] ops`: one source, at most one pair of brackets.
 fn parse_tokens(tokens: &[FormulaToken]) -> Result<Formula, String> {
-    if tokens.is_empty() {
-        return Err("Empty formula".into());
-    }
-
-    let mut pos = 0;
     let mut operations = Vec::new();
-
-    // Collect leading operations (skipping compose separators between them)
-    while pos < tokens.len() {
-        match &tokens[pos] {
-            FormulaToken::Op(op) => {
-                operations.push(*op);
-                pos += 1;
+    let mut source = None;
+    let (mut opened, mut closed) = (false, false);
+    for token in tokens {
+        match token {
+            FormulaToken::Op(op) => operations.push(*op),
+            FormulaToken::Compose => {}
+            FormulaToken::LParen if !opened && source.is_none() => opened = true,
+            FormulaToken::RParen if opened && !closed && source.is_some() => closed = true,
+            FormulaToken::CellRef(name) if source.is_none() => {
+                source = Some(FormulaSource::Cell(name.clone()));
             }
-            FormulaToken::Compose => {
-                pos += 1;
-            } // skip compose between ops
-            _ => break,
+            FormulaToken::ChordLiteral(_, chord) if source.is_none() => {
+                source = Some(FormulaSource::Literal(chord.clone()));
+            }
+            other => return Err(format!("Unexpected {}", token_debug(other))),
         }
     }
-
-    // Source can be wrapped in parens: Op(source) or just source
-    if pos < tokens.len() && matches!(tokens[pos], FormulaToken::LParen) {
-        pos += 1; // skip (
+    if opened != closed {
+        return Err("Unbalanced brackets".into());
     }
-
-    let source = if pos >= tokens.len() {
-        return Err("Expected source after operations".into());
-    } else {
-        match &tokens[pos] {
-            FormulaToken::CellRef(name) => {
-                let s = FormulaSource::Cell(name.clone());
-                pos += 1;
-                s
-            }
-            FormulaToken::ChordLiteral(_, chord) => {
-                let s = FormulaSource::Literal(chord.clone());
-                pos += 1;
-                s
-            }
-            other => return Err(format!("Expected source, got {:?}", token_debug(other))),
-        }
-    };
-
-    // Skip closing paren if present
-    if pos < tokens.len() && matches!(tokens[pos], FormulaToken::RParen) {
-        pos += 1;
+    match source {
+        Some(source) => Ok(Formula { source, operations }),
+        None => Err("Expected a chord or cell".into()),
     }
-
-    // After source, collect more ops with optional compose separators
-    while pos < tokens.len() {
-        match &tokens[pos] {
-            FormulaToken::Compose => {
-                pos += 1;
-            }
-            FormulaToken::Op(op) => {
-                operations.push(*op);
-                pos += 1;
-            }
-            _ => {
-                pos += 1;
-            }
-        }
-    }
-
-    Ok(Formula { source, operations })
 }
 
 fn token_debug(t: &FormulaToken) -> &'static str {
     match t {
-        FormulaToken::Op(_) => "Op",
-        FormulaToken::CellRef(_) => "CellRef",
-        FormulaToken::LParen => "LParen",
-        FormulaToken::RParen => "RParen",
-        FormulaToken::Compose => "Compose",
-        FormulaToken::ChordLiteral(_, _) => "ChordLiteral",
+        FormulaToken::Op(_) => "operation",
+        FormulaToken::CellRef(_) => "cell",
+        FormulaToken::LParen => "'('",
+        FormulaToken::RParen => "')'",
+        FormulaToken::Compose => "'∘'",
+        FormulaToken::ChordLiteral(_, _) => "chord",
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

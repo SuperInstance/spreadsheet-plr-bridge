@@ -6,11 +6,11 @@
 
 ## The Spreadsheet Moment for AI Music
 
-This is the integration point where two crates meet and become something neither could be alone.
+A small spreadsheet for triads. Cells hold chords, formulas apply the PLR operations (P, L, R) to them, and a voice-leading budget limits how far the voices may move across the sheet.
 
-**[spreadsheet-engine]** gives you cells that hold values and formulas that compute them. **[groovemesh-plr]** gives you the PLR group (P, L, R operations on triads) that guarantees mathematically correct voice leading. This bridge connects them: spreadsheet cells hold chords, formulas use PLR operations, and a voice-leading conservation law prevents any formula from producing a jarring transition.
+The crate has no dependencies: the cells, formulas and PLR operations are all here.
 
-**You literally cannot write a formula that sounds bad.**
+**Every P, L or R keeps two notes and moves the third by one or two semitones.**
 
 ## The Problem
 
@@ -20,13 +20,13 @@ In a traditional PLR system, you have mathematically guaranteed voice leading �
 
 ## The Insight
 
-The PLR group (isomorphic to D₁₂, the dihedral group of order 24) acts transitively on the 24 major and minor triads. Every operation moves exactly 1 semitone in voice-leading space. If you use PLR operations as spreadsheet formulas:
+The PLR group (isomorphic to D₁₂, the dihedral group of order 24) acts transitively on the 24 major and minor triads. P and L move one voice by 1 semitone; R moves one voice by 2. If you use PLR operations as spreadsheet formulas:
 
 - Every formula produces a valid triad (major or minor)
-- Every transition is minimal voice leading (1 semitone per operation)
+- Every single operation keeps two common tones
 - A conservation budget limits total voice-leading distance across the sheet
 
-This is the "spreadsheet moment" — a familiar interface (cells, formulas, references) backed by mathematical guarantees.
+This is the "spreadsheet moment" — a familiar interface (cells, formulas, references) backed by the PLR group.
 
 ## How It Works
 
@@ -62,15 +62,15 @@ assert_eq!(a_minor.root(), 9);
 ### Compose operations for progressions
 
 ```rust
-// Romanesca: P∘L∘P
+// Operations are applied left to right: P, then L, then P
 let progression = c_major.compose(&[Operation::P, Operation::L, Operation::P]);
 
-// Or from a formula string
+// Or from a formula string, also left to right: R, then L, then P
 let formula = Formula::parse("R∘L∘P(C)").unwrap();
 let result = formula.evaluate(|_| None).unwrap();
 ```
 
-### Conservation law enforces smooth transitions
+### The voice-leading budget
 
 ```rust
 use spreadsheet_plr_bridge::{SpreadsheetBridge, VoiceLeadingBudget};
@@ -78,26 +78,33 @@ use spreadsheet_plr_bridge::{SpreadsheetBridge, VoiceLeadingBudget};
 // Budget: max 20 semitones of voice-leading across all evaluations
 let mut bridge = SpreadsheetBridge::new(VoiceLeadingBudget::new(20));
 
-bridge.set_cell("A1", ChordCell::major(0, 4, 7));  // C major
-bridge.set_formula("B1", Formula::parse("P(A1)").unwrap());  // P(C) = Cm
-bridge.set_formula("C1", Formula::parse("L(B1)").unwrap());  // L(Cm) = E♭
-bridge.set_formula("D1", Formula::parse("R(C1)").unwrap());  // R(E♭) = ...
+bridge.set_cell("A1", ChordCell::major(0, 4, 7)).unwrap();  // C major
+bridge.set_formula("B1", Formula::parse("P(A1)").unwrap()).unwrap();  // P(C) = Cm
+bridge.set_formula("C1", Formula::parse("L(B1)").unwrap()).unwrap();  // L(Cm) = A♭
+bridge.set_formula("D1", Formula::parse("R(C1)").unwrap()).unwrap();  // R(A♭) = Fm
 
 let results = bridge.evaluate_all();
-// Each evaluation costs exactly 1 semitone (PLR property)
-// After 3 evaluations: 3 semitones spent, 17 remaining
-assert_eq!(bridge.remaining_budget(), 17);
+// Each formula is evaluated after the one it reads, and costs the distance
+// from its source to its result: 1 + 1 + 2 = 4 semitones
+assert!(results.iter().all(Result::is_ok));
+assert_eq!(bridge.remaining_budget(), 16);
 ```
+
+A formula is one chord or cell with any number of operations, such as `PL(A1)`,
+`PCm` or `R(Bb)`. A word made only of `P`, `L` and `R` is read as operations, so
+`R1` and `PLR3` are cells. Cycles are reported as errors. `evaluate_cell`
+evaluates one formula from the values its source holds at that moment;
+`evaluate_all` handles the whole sheet in dependency order.
 
 ## The PLR Group
 
 | Operation | Major → | Minor → | Voice leading |
 |---|---|---|---|
 | **P** (Parallel) | Minor, same root | Major, same root | 1 semitone (third flips) |
-| **L** (Leading-tone) | Minor, root+4 | Major, root+3 | 1 semitone |
-| **R** (Relative) | Minor, root+9 | Major, root+8 | 1 semitone |
+| **L** (Leading-tone) | Minor, root+4 | Major, root+8 | 1 semitone |
+| **R** (Relative) | Minor, root+9 | Major, root+3 | 2 semitones |
 
-The group is isomorphic to D₁₂: P, L, R are reflections, and compositions generate all 24 transformations between major and minor triads. Only P is an involution (P∘P = id). L and R compose into transpositions.
+The group is isomorphic to D₁₂: P, L, R are reflections, and compositions generate all 24 transformations between major and minor triads. P, L and R are each their own inverse (P∘P = L∘L = R∘R = id). Two of them in a row, such as L then R, make a transposition. They apply to major and minor triads only.
 
 ## Module Map
 
@@ -115,7 +122,16 @@ The group is isomorphic to D₁₂: P, L, R are reflections, and compositions ge
 - [Documentation](https://docs.rs/spreadsheet-plr-bridge)
 - [Repository](https://github.com/SuperInstance/spreadsheet-plr-bridge)
 - [crates.io](https://crates.io/crates/spreadsheet-plr-bridge)
-- See also: [spreadsheet-engine](https://crates.io/crates/spreadsheet-engine), [groovemesh-plr](https://crates.io/crates/groovemesh-plr)
+
+## Install
+
+```bash
+cargo add spreadsheet-plr-bridge
+```
+
+## Version history
+
+See [CHANGELOG.md](CHANGELOG.md); for published versions see crates.io.
 
 ## License
 

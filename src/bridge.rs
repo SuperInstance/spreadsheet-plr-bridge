@@ -3,7 +3,7 @@
 use crate::chord_cell::ChordCell;
 use crate::conservation::{ConservationStatus, VoiceLeadingBudget};
 use crate::error::BridgeError;
-use crate::formula::{Formula, FormulaResult};
+use crate::formula::{Formula, FormulaResult, FormulaSource};
 use std::collections::HashMap;
 
 /// A cell reference in spreadsheet notation (e.g., "A1", "B3").
@@ -58,6 +58,12 @@ impl std::fmt::Display for CellRef {
     }
 }
 
+/// Names the cells of a cycle, at most the first 32 of them: every member of a
+/// long cycle gets its own error.
+fn cycle_error(cells: &[String]) -> BridgeError {
+    BridgeError::CycleDetected(cells.iter().take(32).cloned().collect())
+}
+
 /// The spreadsheet bridge connecting cells to the PLR group engine.
 ///
 /// This is the central integration point: cells contain chords,
@@ -69,9 +75,6 @@ pub struct SpreadsheetBridge {
     formulas: HashMap<String, Formula>,
     /// Voice-leading budget tracker
     budget: VoiceLeadingBudget,
-    /// Evaluation order (topologically sorted dependencies)
-    #[allow(dead_code)]
-    eval_order: Vec<String>,
 }
 
 impl SpreadsheetBridge {
@@ -81,71 +84,123 @@ impl SpreadsheetBridge {
             cells: HashMap::new(),
             formulas: HashMap::new(),
             budget,
-            eval_order: Vec::new(),
         }
     }
 
-    /// Set a cell's chord value directly.
-    pub fn set_cell(&mut self, ref_str: &str, chord: ChordCell) {
-        self.cells.insert(ref_str.to_string(), chord);
+    /// Cell names are letters then a row from 1, in either case.
+    fn key(ref_str: &str) -> Result<String, BridgeError> {
+        CellRef::parse(ref_str)
+            .map(|c| c.to_string())
+            .ok_or_else(|| BridgeError::InvalidCellRef(ref_str.to_string()))
     }
 
-    /// Set a cell's formula.
-    pub fn set_formula(&mut self, ref_str: &str, formula: Formula) {
-        self.formulas.insert(ref_str.to_string(), formula);
+    pub fn set_cell(&mut self, ref_str: &str, chord: ChordCell) -> Result<(), BridgeError> {
+        self.cells.insert(Self::key(ref_str)?, chord);
+        Ok(())
     }
 
-    /// Get a cell's current chord value.
+    pub fn set_formula(&mut self, ref_str: &str, formula: Formula) -> Result<(), BridgeError> {
+        self.formulas.insert(Self::key(ref_str)?, formula);
+        Ok(())
+    }
+
     pub fn get_cell(&self, ref_str: &str) -> Option<&ChordCell> {
-        self.cells.get(ref_str)
+        self.cells.get(&Self::key(ref_str).ok()?)
     }
 
-    /// Evaluate a single cell's formula and update its value.
-    ///
-    /// Returns the result with voice-leading distance and conservation status.
+    /// The formula cell that `name` reads, if it reads one.
+    fn source_formula(&self, name: &str) -> Option<&String> {
+        match &self.formulas.get(name)?.source {
+            FormulaSource::Cell(r) => self.formulas.get_key_value(r).map(|(k, _)| k),
+            FormulaSource::Literal(_) => None,
+        }
+    }
+
+    /// The formula cells from `name` back through its sources, and where that
+    /// chain closes on itself, if it does.
+    fn chain(&self, name: &str, stop: impl Fn(&str) -> bool) -> (Vec<String>, Option<usize>) {
+        let mut chain = vec![name.to_string()];
+        let mut at = HashMap::from([(name.to_string(), 0)]);
+        while let Some(next) = chain.last().and_then(|n| self.source_formula(n)) {
+            if stop(next) {
+                break;
+            }
+            if let Some(&i) = at.get(next) {
+                return (chain, Some(i));
+            }
+            at.insert(next.clone(), chain.len());
+            chain.push(next.clone());
+        }
+        (chain, None)
+    }
+
+    /// Evaluates one formula from the values its source holds now, spending
+    /// the voice-leading distance from the source to the result.
     pub fn evaluate_cell(&mut self, ref_str: &str) -> Result<EvalResult, BridgeError> {
+        let name = Self::key(ref_str)?;
+        if !self.formulas.contains_key(&name) {
+            return Err(BridgeError::NoFormula(name));
+        }
+        if let (chain, Some(0)) = self.chain(&name, |_| false) {
+            return Err(cycle_error(&chain));
+        }
+        self.run(&name)
+    }
+
+    fn run(&mut self, name: &str) -> Result<EvalResult, BridgeError> {
         let formula = self
             .formulas
-            .get(ref_str)
-            .ok_or_else(|| BridgeError::NoFormula(ref_str.to_string()))?
-            .clone();
-
+            .get(name)
+            .ok_or_else(|| BridgeError::NoFormula(name.to_string()))?;
         let result = formula
-            .evaluate(|cell_ref| self.cells.get(cell_ref).cloned())
+            .evaluate(|cell| self.cells.get(cell).cloned())
             .map_err(BridgeError::FormulaError)?;
-
-        // Check conservation
-        let source_chord = match &formula.source {
-            crate::formula::FormulaSource::Cell(r) => self.cells.get(r).cloned(),
-            crate::formula::FormulaSource::Literal(c) => Some(c.clone()),
+        let source = match &formula.source {
+            FormulaSource::Cell(r) => self.cells.get(r),
+            FormulaSource::Literal(c) => Some(c),
         };
-
-        let conservation = if let Some(source) = source_chord {
-            let distance = source.voice_leading_distance(&result.chord);
-            self.budget.check_and_spend(distance)?
-        } else {
-            ConservationStatus::WithinBudget {
-                remaining: self.budget.remaining(),
-            }
-        };
-
-        // Store result
-        self.cells.insert(ref_str.to_string(), result.chord.clone());
-
+        let distance = source.map_or(0, |s| s.voice_leading_distance(&result.chord));
+        let conservation = self.budget.check_and_spend(distance)?;
+        self.cells.insert(name.to_string(), result.chord.clone());
         Ok(EvalResult {
-            cell_ref: ref_str.to_string(),
+            cell_ref: name.to_string(),
             result,
             conservation,
         })
     }
 
-    /// Evaluate all cells with formulas (in dependency order).
+    /// Evaluates every formula once, each after the formula it reads. There is
+    /// one result per formula, in the order they were handled. Cells in a
+    /// cycle, and cells that read a failed cell, get an error and keep their
+    /// old value.
     pub fn evaluate_all(&mut self) -> Vec<Result<EvalResult, BridgeError>> {
-        let cells_with_formulas: Vec<String> = self.formulas.keys().cloned().collect();
-        cells_with_formulas
-            .iter()
-            .map(|ref_str| self.evaluate_cell(ref_str))
-            .collect()
+        let mut names: Vec<String> = self.formulas.keys().cloned().collect();
+        names.sort_by_key(|n| CellRef::parse(n).map(|c| (c.column.len(), c.column, c.row)));
+        // Whether each handled cell succeeded.
+        let mut done: HashMap<String, bool> = HashMap::new();
+        let mut results = Vec::with_capacity(names.len());
+        for name in &names {
+            if done.contains_key(name) {
+                continue;
+            }
+            let (chain, cycle) = self.chain(name, |n| done.contains_key(n));
+            for (i, cell) in chain.iter().enumerate().rev() {
+                let outcome = match cycle {
+                    Some(start) if i >= start => Err(cycle_error(&chain[start..])),
+                    _ => match self.source_formula(cell) {
+                        Some(source) if done.get(source) == Some(&false) => {
+                            Err(BridgeError::FormulaError(format!(
+                                "{cell} reads {source}, which failed"
+                            )))
+                        }
+                        _ => self.run(cell),
+                    },
+                };
+                done.insert(cell.clone(), outcome.is_ok());
+                results.push(outcome);
+            }
+        }
+        results
     }
 
     /// List all cells and their current values.
@@ -201,7 +256,7 @@ mod tests {
     #[test]
     fn bridge_set_and_get() {
         let mut bridge = SpreadsheetBridge::new(VoiceLeadingBudget::new(100));
-        bridge.set_cell("A1", ChordCell::major(0, 4, 7));
+        bridge.set_cell("A1", ChordCell::major(0, 4, 7)).unwrap();
         let cell = bridge.get_cell("A1").unwrap();
         assert_eq!(cell.pitch_classes(), &[0, 4, 7]);
     }
@@ -209,13 +264,13 @@ mod tests {
     #[test]
     fn bridge_evaluate_formula() {
         let mut bridge = SpreadsheetBridge::new(VoiceLeadingBudget::new(100));
-        bridge.set_cell("A1", ChordCell::major(0, 4, 7));
+        bridge.set_cell("A1", ChordCell::major(0, 4, 7)).unwrap();
 
         let formula = Formula {
             source: crate::formula::FormulaSource::Cell("A1".into()),
             operations: vec![Operation::P],
         };
-        bridge.set_formula("B1", formula);
+        bridge.set_formula("B1", formula).unwrap();
 
         let eval = bridge.evaluate_cell("B1").unwrap();
         assert_eq!(
@@ -235,13 +290,13 @@ mod tests {
     #[test]
     fn budget_tracking() {
         let mut bridge = SpreadsheetBridge::new(VoiceLeadingBudget::new(5));
-        bridge.set_cell("A1", ChordCell::major(0, 4, 7));
+        bridge.set_cell("A1", ChordCell::major(0, 4, 7)).unwrap();
 
         let formula = Formula {
             source: crate::formula::FormulaSource::Cell("A1".into()),
             operations: vec![Operation::P],
         };
-        bridge.set_formula("B1", formula);
+        bridge.set_formula("B1", formula).unwrap();
         let _result = bridge.evaluate_cell("B1").unwrap();
 
         // P moves 1 semitone, budget was 5, so 4 remaining
