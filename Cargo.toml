@@ -2,7 +2,7 @@
 rust-version = "1.70"
 readme = "README.md"
 name = "spreadsheet-plr-bridge"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "A small spreadsheet of triads with PLR formulas and a voice-leading budget"
 license = "MIT"

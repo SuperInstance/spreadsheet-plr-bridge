@@ -133,6 +133,21 @@ cargo add spreadsheet-plr-bridge
 
 See [CHANGELOG.md](CHANGELOG.md); for published versions see crates.io.
 
+## Installation
+
+```toml
+[dependencies]
+spreadsheet-plr-bridge = "0.2"
+```
+
+## Example
+
+See [`examples/basic.rs`](examples/basic.rs) for the smallest working use:
+
+```sh
+cargo run --example basic
+```
+
 ## License
 
 MIT
