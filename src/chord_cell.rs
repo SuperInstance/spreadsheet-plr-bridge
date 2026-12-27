@@ -1,5 +1,6 @@
 //! Chord cell — a spreadsheet cell that holds a musical chord.
 
+use crate::error::BridgeError;
 use crate::operation::Operation;
 
 /// Musical quality of a triad.
@@ -35,9 +36,8 @@ impl ChordCell {
         ChordCell { root, quality, pcs }
     }
 
-    /// Create a chord from three pitch classes.
-    /// Finds the root by checking all candidates, then determines quality.
-    pub fn new(a: u8, b: u8, c: u8) -> Self {
+    /// The triad made of three pitch classes (0 is C), in any order.
+    pub fn new(a: u8, b: u8, c: u8) -> Result<Self, BridgeError> {
         let raw = [a % 12, b % 12, c % 12];
         let mut pcs = raw;
         pcs.sort();
@@ -45,21 +45,37 @@ impl ChordCell {
         // Try each pitch class as root
         for &candidate in &pcs {
             if sorted_triple(candidate, candidate + 4, candidate + 7) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Major, pcs };
+                return Ok(ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Major,
+                    pcs,
+                });
             }
             if sorted_triple(candidate, candidate + 3, candidate + 7) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Minor, pcs };
+                return Ok(ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Minor,
+                    pcs,
+                });
             }
             if sorted_triple(candidate, candidate + 3, candidate + 6) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Diminished, pcs };
+                return Ok(ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Diminished,
+                    pcs,
+                });
             }
             if sorted_triple(candidate, candidate + 4, candidate + 8) == pcs {
-                return ChordCell { root: candidate, quality: ChordQuality::Augmented, pcs };
+                return Ok(ChordCell {
+                    root: candidate,
+                    quality: ChordQuality::Augmented,
+                    pcs,
+                });
             }
         }
-
-        // Fallback: assume major with lowest pc as root
-        ChordCell { root: pcs[0], quality: ChordQuality::Major, pcs }
+        Err(BridgeError::InvalidChord(format!(
+            "{a} {b} {c} is not a major, minor, diminished or augmented triad"
+        )))
     }
 
     /// Create a major triad from root pitch class.
@@ -122,8 +138,12 @@ impl ChordCell {
         let b = other.pcs;
 
         let perms: [[usize; 3]; 6] = [
-            [0, 1, 2], [0, 2, 1], [1, 0, 2],
-            [1, 2, 0], [2, 0, 1], [2, 1, 0],
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
         ];
 
         let mut min_dist = u8::MAX;
@@ -143,16 +163,28 @@ impl ChordCell {
     fn apply_plr(&self, op: Operation) -> Self {
         match (self.quality, op) {
             // P: flip quality, keep root
-            (ChordQuality::Major, Operation::P) => Self::from_root_quality(self.root, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::P) => Self::from_root_quality(self.root, ChordQuality::Major),
+            (ChordQuality::Major, Operation::P) => {
+                Self::from_root_quality(self.root, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::P) => {
+                Self::from_root_quality(self.root, ChordQuality::Major)
+            }
 
-            // L: major(root) → minor(root+4), minor(root) → major(root+3)
-            (ChordQuality::Major, Operation::L) => Self::from_root_quality(self.root + 4, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::L) => Self::from_root_quality(self.root + 3, ChordQuality::Major),
+            // L: major(root) → minor(root+4), minor(root) → major(root+8)
+            (ChordQuality::Major, Operation::L) => {
+                Self::from_root_quality(self.root + 4, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::L) => {
+                Self::from_root_quality(self.root + 8, ChordQuality::Major)
+            }
 
-            // R: major(root) → minor(root+9), minor(root) → major(root+8)
-            (ChordQuality::Major, Operation::R) => Self::from_root_quality(self.root + 9, ChordQuality::Minor),
-            (ChordQuality::Minor, Operation::R) => Self::from_root_quality(self.root + 8, ChordQuality::Major),
+            // R: major(root) → minor(root+9), minor(root) → major(root+3)
+            (ChordQuality::Major, Operation::R) => {
+                Self::from_root_quality(self.root + 9, ChordQuality::Minor)
+            }
+            (ChordQuality::Minor, Operation::R) => {
+                Self::from_root_quality(self.root + 3, ChordQuality::Major)
+            }
 
             _ => self.clone(),
         }
@@ -177,7 +209,9 @@ fn sorted_triple(a: u8, b: u8, c: u8) -> [u8; 3] {
 
 impl std::fmt::Display for ChordCell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let note_names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        let note_names = [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+        ];
         let quality_str = match self.quality {
             ChordQuality::Major => "",
             ChordQuality::Minor => "m",
@@ -248,13 +282,13 @@ mod tests {
     }
 
     #[test]
-    fn l_transform_c_minor_to_eb_major() {
+    fn l_transform_c_minor_to_ab_major() {
         let c_minor = ChordCell::minor(0);
         let result = c_minor.apply(Operation::L);
-        // L(c-) = E♭+: root moves from C(0) to E♭(3)
+        // L(c-) = A♭+: the fifth G rises to A♭
         assert_eq!(result.quality(), ChordQuality::Major);
-        assert_eq!(result.root(), 3);
-        assert_eq!(result.pitch_classes(), &[3, 7, 10]); // E♭, G, B♭
+        assert_eq!(result.root(), 8);
+        assert_eq!(result.pitch_classes(), &[0, 3, 8]); // A♭, C, E♭
     }
 
     #[test]
@@ -268,13 +302,13 @@ mod tests {
     }
 
     #[test]
-    fn r_transform_c_minor_to_ab_major() {
+    fn r_transform_c_minor_to_eb_major() {
         let c_minor = ChordCell::minor(0);
         let result = c_minor.apply(Operation::R);
-        // R(c-) = A♭+: root moves from C(0) to A♭(8)
+        // R(c-) = E♭+: the relative major
         assert_eq!(result.quality(), ChordQuality::Major);
-        assert_eq!(result.root(), 8);
-        assert_eq!(result.pitch_classes(), &[0, 3, 8]); // A♭, C, E♭
+        assert_eq!(result.root(), 3);
+        assert_eq!(result.pitch_classes(), &[3, 7, 10]); // E♭, G, B♭
     }
 
     #[test]
@@ -368,7 +402,7 @@ mod tests {
     #[test]
     fn new_from_pcs_finds_root() {
         // [0, 4, 9] should detect root=9 (A minor)
-        let chord = ChordCell::new(0, 4, 9);
+        let chord = ChordCell::new(0, 4, 9).unwrap();
         assert_eq!(chord.root(), 9);
         assert_eq!(chord.quality(), ChordQuality::Minor);
     }
@@ -389,7 +423,7 @@ mod tests {
 
     #[test]
     fn octave_wrapping() {
-        let chord = ChordCell::new(14, 17, 21);
+        let chord = ChordCell::new(14, 17, 21).unwrap();
         assert_eq!(chord.pitch_classes()[0], 2);
     }
 }

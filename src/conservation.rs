@@ -16,12 +16,18 @@ pub struct VoiceLeadingBudget {
 impl VoiceLeadingBudget {
     /// Create a new budget with the given total (in semitones).
     pub fn new(total: u8) -> Self {
-        VoiceLeadingBudget { total, remaining: total }
+        VoiceLeadingBudget {
+            total,
+            remaining: total,
+        }
     }
 
     /// Check if a distance is within budget and spend it.
     /// Returns the conservation status.
-    pub fn check_and_spend(&mut self, distance: u8) -> Result<ConservationStatus, crate::error::BridgeError> {
+    pub fn check_and_spend(
+        &mut self,
+        distance: u8,
+    ) -> Result<ConservationStatus, crate::error::BridgeError> {
         if distance > self.remaining {
             return Err(crate::error::BridgeError::BudgetExceeded {
                 requested: distance,
@@ -29,7 +35,9 @@ impl VoiceLeadingBudget {
             });
         }
         self.remaining -= distance;
-        Ok(ConservationStatus::WithinBudget { remaining: self.remaining })
+        Ok(ConservationStatus::WithinBudget {
+            remaining: self.remaining,
+        })
     }
 
     /// Get the remaining budget.
@@ -49,7 +57,9 @@ impl VoiceLeadingBudget {
 
     /// Fraction of budget remaining [0.0, 1.0].
     pub fn fraction_remaining(&self) -> f64 {
-        if self.total == 0 { return 1.0; }
+        if self.total == 0 {
+            return 1.0;
+        }
         self.remaining as f64 / self.total as f64
     }
 }
@@ -95,7 +105,10 @@ mod tests {
         let mut budget = VoiceLeadingBudget::new(10);
         let status = budget.check_and_spend(3).unwrap();
         assert_eq!(budget.remaining(), 7);
-        assert!(matches!(status, ConservationStatus::WithinBudget { remaining: 7 }));
+        assert!(matches!(
+            status,
+            ConservationStatus::WithinBudget { remaining: 7 }
+        ));
     }
 
     #[test]
@@ -103,7 +116,10 @@ mod tests {
         let mut budget = VoiceLeadingBudget::new(5);
         let status = budget.check_and_spend(5).unwrap();
         assert_eq!(budget.remaining(), 0);
-        assert!(matches!(status, ConservationStatus::WithinBudget { remaining: 0 }));
+        assert!(matches!(
+            status,
+            ConservationStatus::WithinBudget { remaining: 0 }
+        ));
     }
 
     #[test]
