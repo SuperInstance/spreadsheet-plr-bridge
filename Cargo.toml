@@ -11,4 +11,5 @@ documentation = "https://docs.rs/spreadsheet-plr-bridge"
 keywords = ["spreadsheet", "voice-leading", "plr", "bridge", "music"]
 categories = ["algorithms", "data-structures", "mathematics"]
 
+homepage = "https://github.com/SuperInstance/spreadsheet-plr-bridge"
 [dependencies]
